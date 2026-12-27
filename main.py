@@ -12,6 +12,9 @@ from aiogram.client.default import DefaultBotProperties
 from app.config import settings
 from app.db import init_db
 from app.handlers import router
+from app.external_handlers import router as external_router
+from aiohttp import web
+from app.webhook import create_web_app
 
 
 async def main() -> None:
@@ -22,7 +25,15 @@ async def main() -> None:
     bot = Bot(settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
     dp.include_router(router)
-    await dp.start_polling(bot)
+    dp.include_router(external_router)
+    runner = web.AppRunner(create_web_app(bot))
+    await runner.setup()
+    site = web.TCPSite(runner, settings.web_host, settings.web_port)
+    await site.start()
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await runner.cleanup()
 
 
 if __name__ == "__main__":
