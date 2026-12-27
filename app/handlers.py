@@ -215,6 +215,9 @@ async def my_orders(call: CallbackQuery):
             f"\\nЗаказ #{row['id']} · {escape(row['service_name'])} · {row['duration_days']} дн. "
             f"— {row['amount_stars']} ⭐\\nСтатус: {labels.get(row['status'], row['status'])}"
         )
+    for row in rows:
+        if row["status"] == "fulfilled" and row["delivered_key"]:
+            lines.append(f"\\nКлюч заказа #{row['id']}: <code>{escape(row['delivered_key'])}</code>")
     if not rows:
         lines.append("\\nПокупок пока нет.")
     from aiogram.utils.keyboard import InlineKeyboardBuilder
