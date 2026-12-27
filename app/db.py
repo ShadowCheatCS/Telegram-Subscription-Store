@@ -65,6 +65,29 @@ async def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_stock_available ON key_stock(variant_id,status);
         CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(telegram_id,created_at);
+        CREATE TABLE IF NOT EXISTS external_offers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+            currency TEXT NOT NULL DEFAULT 'RUB',
+            payment_method TEXT NOT NULL DEFAULT 'rollypay' CHECK(payment_method='rollypay'),
+            eligibility_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(eligibility_confirmed=1),
+            active INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS external_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL,
+            offer_id INTEGER NOT NULL REFERENCES external_offers(id),
+            amount_minor INTEGER NOT NULL,
+            currency TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'creating' CHECK(status IN ('creating','pending','paid','failed','expired')),
+            payment_id TEXT UNIQUE,
+            pay_url TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            paid_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_external_orders_user ON external_orders(telegram_id,created_at);
         """)
         await db.commit()
 
@@ -314,3 +337,99 @@ async def sales_stats():
             "users": users["users_count"],
             "stock": stock["stock_count"],
         }
+
+
+async def add_external_offer(title: str, description: str, amount_minor: int):
+    async with await connect() as db:
+        cur = await db.execute(
+            "INSERT INTO external_offers(title,description,amount_minor,currency,payment_method,eligibility_confirmed) "
+            "VALUES(?,?,?,'RUB','rollypay',1)",
+            (title, description, amount_minor),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def list_external_offers():
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT id,title,description,amount_minor,currency FROM external_offers "
+            "WHERE active=1 ORDER BY id DESC"
+        )
+        return await cur.fetchall()
+
+
+async def get_external_offer(offer_id: int):
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT id,title,description,amount_minor,currency FROM external_offers "
+            "WHERE id=? AND active=1 AND eligibility_confirmed=1",
+            (offer_id,),
+        )
+        return await cur.fetchone()
+
+
+async def create_external_order(telegram_id: int, offer_id: int):
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT amount_minor,currency FROM external_offers "
+            "WHERE id=? AND active=1 AND eligibility_confirmed=1",
+            (offer_id,),
+        )
+        offer = await cur.fetchone()
+        if not offer:
+            return None
+        cur = await db.execute(
+            "INSERT INTO external_orders(telegram_id,offer_id,amount_minor,currency) VALUES(?,?,?,?)",
+            (telegram_id, offer_id, offer["amount_minor"], offer["currency"]),
+        )
+        await db.commit()
+        return {"id": cur.lastrowid, "amount_minor": offer["amount_minor"], "currency": offer["currency"]}
+
+
+async def set_external_payment(order_id: int, payment_id: str, pay_url: str):
+    async with await connect() as db:
+        await db.execute(
+            "UPDATE external_orders SET payment_id=?,pay_url=?,status='pending' "
+            "WHERE id=? AND status='creating'",
+            (payment_id, pay_url, order_id),
+        )
+        await db.commit()
+
+
+async def mark_external_paid(order_id: int, payment_id: str, amount: str, currency: str):
+    from decimal import Decimal, InvalidOperation
+    async with await connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        cur = await db.execute(
+            "SELECT id,telegram_id,amount_minor,currency,status,payment_id "
+            "FROM external_orders WHERE id=?",
+            (order_id,),
+        )
+        order = await cur.fetchone()
+        if not order:
+            await db.rollback()
+            return None
+        try:
+            paid_minor = int(Decimal(amount) * 100)
+        except (InvalidOperation, ValueError):
+            await db.rollback()
+            return None
+        if paid_minor != order["amount_minor"] or currency != order["currency"]:
+            await db.rollback()
+            return None
+        if order["payment_id"] and order["payment_id"] != payment_id:
+            await db.rollback()
+            return None
+        if order["status"] == "paid":
+            await db.commit()
+            return {"telegram_id": order["telegram_id"], "order_id": order_id, "already_paid": True}
+        if order["status"] != "pending":
+            await db.rollback()
+            return None
+        await db.execute(
+            "UPDATE external_orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=?",
+            (order_id,),
+        )
+        await db.commit()
+        return {"telegram_id": order["telegram_id"], "order_id": order_id, "already_paid": False}
