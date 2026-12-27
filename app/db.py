@@ -107,7 +107,7 @@ async def list_variants(service_id: int):
     async with await connect() as db:
         cur = await db.execute(
             "SELECT v.id,v.duration_days,v.price_stars,"
-            "(SELECT COUNT(*) FROM key_stock k WHERE k.variant_id=v.id AND k.status='available') AS stock "
+            "(SELECT COUNT(*) FROM key_stock k WHERE k.variant_id=v.id AND k.status='available' AND k.order_id IS NULL) AS stock "
             "FROM variants v WHERE v.service_id=? AND v.active=1 ORDER BY v.duration_days",
             (service_id,),
         )
@@ -187,7 +187,7 @@ async def create_order(telegram_id: int, variant_id: int, payload: str):
             await db.rollback()
             return None
         cur = await db.execute(
-            "SELECT COUNT(*) AS n FROM key_stock WHERE variant_id=? AND status='available'",
+            "SELECT COUNT(*) AS n FROM key_stock WHERE variant_id=? AND status='available' AND order_id IS NULL",
             (variant_id,),
         )
         if (await cur.fetchone())["n"] < 1:
