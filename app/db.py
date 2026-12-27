@@ -330,7 +330,7 @@ async def sales_stats():
         cur = await db.execute(
             "SELECT COUNT(*) AS orders_count,"
             "COALESCE(SUM(CASE WHEN status='fulfilled' THEN amount_stars ELSE 0 END),0) AS revenue_stars,"
-            "SUM(CASE WHEN status='fulfilled' THEN 1 ELSE 0 END) AS fulfilled_count "
+            "COALESCE(SUM(CASE WHEN status='fulfilled' THEN 1 ELSE 0 END),0) AS fulfilled_count "
             "FROM orders"
         )
         totals = await cur.fetchone()
