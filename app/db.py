@@ -1,21 +1,29 @@
 import os
+from contextlib import asynccontextmanager
+
 import aiosqlite
 
 from app.config import settings
 
 
+@asynccontextmanager
 async def connect():
     folder = os.path.dirname(settings.db_path)
     if folder:
         os.makedirs(folder, exist_ok=True)
+
     db = await aiosqlite.connect(settings.db_path)
     db.row_factory = aiosqlite.Row
-    await db.execute("PRAGMA foreign_keys=ON")
-    return db
+
+    try:
+        await db.execute("PRAGMA foreign_keys=ON")
+        yield db
+    finally:
+        await db.close()
 
 
 async def init_db():
-    async with await connect() as db:
+    async with connect() as db:
         await db.executescript("""
         CREATE TABLE IF NOT EXISTS categories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,7 +101,7 @@ async def init_db():
 
 
 async def upsert_user(telegram_id: int, username: str | None, full_name: str):
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute(
             "INSERT INTO users(telegram_id,username,full_name) VALUES(?,?,?) "
             "ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name",
@@ -103,13 +111,13 @@ async def upsert_user(telegram_id: int, username: str | None, full_name: str):
 
 
 async def list_categories():
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute("SELECT id,name FROM categories WHERE active=1 ORDER BY name")
         return await cur.fetchall()
 
 
 async def list_services(category_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT id,name,description FROM services WHERE category_id=? AND active=1 ORDER BY name",
             (category_id,),
@@ -118,7 +126,7 @@ async def list_services(category_id: int):
 
 
 async def list_all_services():
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT s.id,s.name,c.name AS category_name FROM services s "
             "JOIN categories c ON c.id=s.category_id WHERE s.active=1 ORDER BY c.name,s.name"
@@ -127,7 +135,7 @@ async def list_all_services():
 
 
 async def list_variants(service_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT v.id,v.duration_days,v.price_stars,"
             "(SELECT COUNT(*) FROM key_stock k WHERE k.variant_id=v.id AND k.status='available' AND k.order_id IS NULL) AS stock "
@@ -138,13 +146,13 @@ async def list_variants(service_id: int):
 
 
 async def add_category(name: str):
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute("INSERT INTO categories(name) VALUES(?)", (name,))
         await db.commit()
 
 
 async def add_service(category_id: int, name: str, description: str):
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute(
             "INSERT INTO services(category_id,name,description) VALUES(?,?,?)",
             (category_id, name, description),
@@ -153,7 +161,7 @@ async def add_service(category_id: int, name: str, description: str):
 
 
 async def add_variant(service_id: int, duration_days: int, price_stars: int):
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute(
             "INSERT INTO variants(service_id,duration_days,price_stars) VALUES(?,?,?)",
             (service_id, duration_days, price_stars),
@@ -164,7 +172,7 @@ async def add_variant(service_id: int, duration_days: int, price_stars: int):
 async def add_keys(variant_id: int, keys: list[str]) -> tuple[int, int]:
     added = 0
     duplicates = 0
-    async with await connect() as db:
+    async with connect() as db:
         for value in keys:
             cur = await db.execute(
                 "INSERT OR IGNORE INTO key_stock(variant_id,key_value) VALUES(?,?)",
@@ -179,7 +187,7 @@ async def add_keys(variant_id: int, keys: list[str]) -> tuple[int, int]:
 
 
 async def get_variant(variant_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT v.id,v.service_id,v.duration_days,v.price_stars,s.name AS service_name "
             "FROM variants v JOIN services s ON s.id=v.service_id "
@@ -190,7 +198,7 @@ async def get_variant(variant_id: int):
 
 
 async def create_order(telegram_id: int, variant_id: int, payload: str):
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute("BEGIN IMMEDIATE")
         # Release inventory held by abandoned invoices after one hour.
         await db.execute(
@@ -234,7 +242,7 @@ async def create_order(telegram_id: int, variant_id: int, payload: str):
 
 
 async def order_for_precheckout(payload: str, telegram_id: int, amount: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT o.id,o.status,o.amount_stars,o.variant_id,"
             "(SELECT COUNT(*) FROM key_stock k WHERE k.variant_id=o.variant_id AND k.status='available' AND k.order_id=o.id) AS stock "
@@ -248,7 +256,7 @@ async def order_for_precheckout(payload: str, telegram_id: int, amount: int):
 
 
 async def fulfill_paid_order(payload: str, telegram_id: int, amount: int, charge_id: str):
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute(
             "SELECT id,variant_id,status,amount_stars FROM orders "
@@ -292,7 +300,7 @@ async def fulfill_paid_order(payload: str, telegram_id: int, amount: int, charge
 
 
 async def inventory_counts():
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT c.name AS category,s.name AS service,v.duration_days,v.price_stars,"
             "SUM(CASE WHEN k.status='available' AND k.order_id IS NULL THEN 1 ELSE 0 END) AS available "
@@ -305,7 +313,7 @@ async def inventory_counts():
 
 
 async def user_orders(telegram_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT o.id,o.status,o.amount_stars,o.created_at,s.name AS service_name,v.duration_days,"
             "(SELECT k.key_value FROM key_stock k WHERE k.order_id=o.id AND k.status='sold' LIMIT 1) AS delivered_key "
@@ -318,7 +326,7 @@ async def user_orders(telegram_id: int):
 
 
 async def sales_stats():
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT COUNT(*) AS orders_count,"
             "COALESCE(SUM(CASE WHEN status='fulfilled' THEN amount_stars ELSE 0 END),0) AS revenue_stars,"
@@ -340,7 +348,7 @@ async def sales_stats():
 
 
 async def add_external_offer(title: str, description: str, amount_minor: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "INSERT INTO external_offers(title,description,amount_minor,currency,payment_method,eligibility_confirmed) "
             "VALUES(?,?,?,'RUB','rollypay',1)",
@@ -351,7 +359,7 @@ async def add_external_offer(title: str, description: str, amount_minor: int):
 
 
 async def list_external_offers():
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT id,title,description,amount_minor,currency FROM external_offers "
             "WHERE active=1 ORDER BY id DESC"
@@ -360,7 +368,7 @@ async def list_external_offers():
 
 
 async def get_external_offer(offer_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT id,title,description,amount_minor,currency FROM external_offers "
             "WHERE id=? AND active=1 AND eligibility_confirmed=1",
@@ -370,7 +378,7 @@ async def get_external_offer(offer_id: int):
 
 
 async def create_external_order(telegram_id: int, offer_id: int):
-    async with await connect() as db:
+    async with connect() as db:
         cur = await db.execute(
             "SELECT amount_minor,currency FROM external_offers "
             "WHERE id=? AND active=1 AND eligibility_confirmed=1",
@@ -388,7 +396,7 @@ async def create_external_order(telegram_id: int, offer_id: int):
 
 
 async def set_external_payment(order_id: int, payment_id: str, pay_url: str):
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute(
             "UPDATE external_orders SET payment_id=?,pay_url=?,status='pending' "
             "WHERE id=? AND status='creating'",
@@ -399,7 +407,7 @@ async def set_external_payment(order_id: int, payment_id: str, pay_url: str):
 
 async def mark_external_paid(order_id: int, payment_id: str, amount: str, currency: str):
     from decimal import Decimal, InvalidOperation
-    async with await connect() as db:
+    async with connect() as db:
         await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute(
             "SELECT id,telegram_id,amount_minor,currency,status,payment_id "
