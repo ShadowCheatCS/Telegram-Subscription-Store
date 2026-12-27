@@ -1,6 +1,7 @@
 import aiohttp
 from decimal import Decimal
 from urllib.parse import urlparse
+import uuid
 
 from app.config import settings
 
@@ -29,7 +30,7 @@ async def create_payment(order_id: int, amount_minor: int, currency: str, descri
             json=payload,
             headers={
                 "X-API-Key": settings.rollypay_api_key,
-                "X-Nonce": __import__("uuid").uuid4().hex,
+                "X-Nonce": str(uuid.uuid4()),
             },
         ) as response:
             data = await response.json(content_type=None)
