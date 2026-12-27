@@ -11,7 +11,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from .config import config
 from .database import (
     upsert_user, get_user, get_reviewable_orders, add_review,
-    get_recent_reviews, get_admin_stats,
+    get_recent_reviews, get_admin_stats, list_products, add_product, delete_product,
 )
 from .keyboards import main_menu, back_menu
 
@@ -21,6 +21,11 @@ log = logging.getLogger(__name__)
 
 class ReviewForm(StatesGroup):
     waiting_for_comment = State()
+
+class ProductForm(StatesGroup):
+    waiting_for_name = State()
+    waiting_for_description = State()
+    waiting_for_price = State()
 
 
 def review_order_keyboard(orders):
@@ -64,10 +69,17 @@ async def home(call: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "catalog")
 async def catalog(call: CallbackQuery):
-    await call.message.edit_text(
-        "🛍 <b>Каталог</b>\n\nКаталог настраивается. Здесь будут размещаться разрешённые цифровые подписки и услуги.",
-        reply_markup=back_menu(), parse_mode="HTML"
-    )
+    products = await list_products()
+    lines = ["🛍 <b>Каталог цифровых подписок и услуг</b>"]
+    kb = InlineKeyboardBuilder()
+    if products:
+        for p in products:
+            lines.append(f"\n<b>{escape(p['name'])}</b> — {p['price']:.2f}\n{escape(p['description'])}")
+    else:
+        lines.append("\nПока товаров нет.")
+    kb.button(text="↩️ Назад", callback_data="home")
+    kb.adjust(1)
+    await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup(), parse_mode="HTML")
     await call.answer()
 
 
@@ -197,12 +209,106 @@ async def admin_panel(call: CallbackQuery):
         await call.answer("Нет доступа.", show_alert=True)
         return
     users, completed, reviews_count = await get_admin_stats()
+    products = await list_products(active_only=False)
+    kb = InlineKeyboardBuilder()
+    kb.button(text="➕ Добавить товар", callback_data="product_add")
+    kb.button(text="📦 Список товаров", callback_data="product_list")
+    kb.button(text="↩️ Назад", callback_data="home")
+    kb.adjust(1)
     await call.message.edit_text(
         "🛠 <b>Панель администратора</b>\n\n"
         f"👥 Пользователей: {users}\n"
         f"✅ Завершённых заказов: {completed}\n"
-        f"⭐ Отзывов: {reviews_count}\n\n"
-        "Управление товарами и заказами будет подключено отдельным безопасным модулем.",
-        reply_markup=back_menu(), parse_mode="HTML"
+        f"⭐ Отзывов: {reviews_count}\n"
+        f"📦 Активных товаров: {sum(1 for p in products if p['active'])}",
+        reply_markup=kb.as_markup(), parse_mode="HTML"
     )
     await call.answer()
+
+@router.callback_query(F.data == "product_add")
+async def product_add_start(call: CallbackQuery, state: FSMContext):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.", show_alert=True)
+        return
+    await state.set_state(ProductForm.waiting_for_name)
+    await call.message.answer("Введите название цифровой подписки или услуги:")
+    await call.answer()
+
+@router.message(ProductForm.waiting_for_name)
+async def product_name(message: Message, state: FSMContext):
+    name = (message.text or "").strip()
+    if not name or len(name) > 80:
+        await message.answer("Название должно содержать от 1 до 80 символов.")
+        return
+    await state.update_data(name=name)
+    await state.set_state(ProductForm.waiting_for_description)
+    await message.answer("Введите описание товара (до 500 символов). Для пустого описания отправьте дефис -")
+
+@router.message(ProductForm.waiting_for_description)
+async def product_description(message: Message, state: FSMContext):
+    description = (message.text or "").strip()
+    if len(description) > 500:
+        await message.answer("Описание слишком длинное. Максимум 500 символов.")
+        return
+    await state.update_data(description="" if description == "-" else description)
+    await state.set_state(ProductForm.waiting_for_price)
+    await message.answer("Введите цену числом, например 9.99:")
+
+@router.message(ProductForm.waiting_for_price)
+async def product_price(message: Message, state: FSMContext):
+    raw = (message.text or "").strip().replace(",", ".")
+    try:
+        price = float(raw)
+        if price < 0 or price > 1000000:
+            raise ValueError
+    except ValueError:
+        await message.answer("Введите корректную неотрицательную цену, например 9.99.")
+        return
+    data = await state.get_data()
+    await add_product(data["name"], data["description"], price)
+    await state.clear()
+    await message.answer("✅ Товар добавлен в каталог. Откройте админ-панель, чтобы продолжить.")
+
+@router.callback_query(F.data == "product_list")
+async def product_list(call: CallbackQuery):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.", show_alert=True)
+        return
+    products = await list_products(active_only=False)
+    kb = InlineKeyboardBuilder()
+    lines = ["📦 <b>Товары</b>"]
+    for p in products:
+        status = "активен" if p["active"] else "скрыт"
+        lines.append(f"\n#{p['id']} · {escape(p['name'])} · {p['price']:.2f} · {status}")
+        if p["active"]:
+            kb.button(text=f"🗑 Удалить #{p['id']}", callback_data=f"product_delete:{p['id']}")
+    if not products:
+        lines.append("\nТоваров пока нет.")
+    kb.button(text="↩️ В админ-панель", callback_data="admin")
+    kb.adjust(1)
+    await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup(), parse_mode="HTML")
+    await call.answer()
+
+@router.callback_query(F.data.startswith("product_delete:"))
+async def product_delete(call: CallbackQuery):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.", show_alert=True)
+        return
+    try:
+        product_id = int(call.data.split(":")[1])
+    except (ValueError, IndexError):
+        await call.answer("Некорректный товар.", show_alert=True)
+        return
+    deleted = await delete_product(product_id)
+    await call.answer("Товар удалён из каталога." if deleted else "Товар не найден.")
+    products = await list_products(active_only=False)
+    kb = InlineKeyboardBuilder()
+    lines = ["📦 <b>Товары</b>"]
+    for p in products:
+        status = "активен" if p["active"] else "скрыт"
+        lines.append(f"\n#{p['id']} · {escape(p['name'])} · {p['price']:.2f} · {status}")
+        if p["active"]:
+            kb.button(text=f"🗑 Удалить #{p['id']}", callback_data=f"product_delete:{p['id']}")
+    kb.button(text="↩️ В админ-панель", callback_data="admin")
+    kb.adjust(1)
+    await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup(), parse_mode="HTML")
