@@ -1,26 +1,28 @@
 # CrazyStore
 
-A new Telegram shop bot project. This repository's previous Telegram-Subscription-Store implementation has been replaced with a clean CrazyStore codebase.
+A Telegram store bot built with Python, aiogram 3 and SQLite.
 
-## Stack
-- Python 3.12+
-- aiogram 3
-- SQLite via aiosqlite
+## Included
+- Category and service catalog
+- Owner-only admin panel (OWNER_ID)
+- Create service plans for 1, 7, 14, 30 and 60 days
+- Bulk key-stock import (one key per line, up to 500 per message)
+- Per-invoice inventory reservation to prevent overselling
+- Telegram Stars invoices for digital goods sold inside Telegram
+- Payment pre-checkout validation and idempotent key delivery
+- Customer order history
+- Admin stock and sales overview
 
-## Setup
-1. Copy `.env.example` to `.env`.
-2. Set `BOT_TOKEN` from @BotFather and `OWNER_ID=6780071717`.
-3. Install: `pip install -r requirements.txt`.
-4. Run: `python main.py`.
+## Run locally or on Bothost
+1. Install Python 3.12+.
+2. Install dependencies: `pip install -r requirements.txt`.
+3. Set environment variables in the host panel (or copy `.env.example` to `.env`):
+   - `BOT_TOKEN`: token from @BotFather
+   - `OWNER_ID`: `6780071717`
+   - `DB_PATH`: path to persistent SQLite storage, e.g. `./data/crazystore.sqlite3`
+4. Start command: `python main.py`.
 
-For Bothost, set the same values as environment variables in the service panel and use `python main.py` as the start command. Keep the database on persistent storage.
+Do not commit bot tokens, payment secrets or key stock. Use persistent storage for the database. The bot must be started with the new token for @CrazyMarketKeybot; no token is stored in this repository.
 
-## Current scope
-- `/start` and main menu
-- Catalog categories and services
-- Owner-only category and service creation
-- SQLite persistence
-
-Payments, stock import, duration variants, order fulfillment, and sales analytics are not implemented yet. Integrate payment providers only for supported checkout flows, using official APIs and verified server notifications. Follow Telegram's current rules for digital goods sold in bots and Mini Apps.
-
-Never commit bot tokens, payment secrets, or customer key inventory.
+## Payment note
+Digital goods sold inside Telegram bots and Mini Apps must use Telegram Stars (XTR) under Telegram's current rules. This project uses Stars invoices. It does not integrate RollyPay for in-bot digital-key checkout.
