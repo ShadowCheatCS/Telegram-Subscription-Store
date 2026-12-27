@@ -1,16 +1,22 @@
+import secrets
 from html import escape
 
 from aiogram import Router, F
-from aiogram.filters import CommandStart, Command
+from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, CallbackQuery
-from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery
 
 from app.config import settings
-from app.db import add_category, add_service, list_categories, list_services
+from app.db import (
+    add_category, add_service, add_variant, add_keys, create_order,
+    fulfill_paid_order, get_variant, inventory_counts, list_all_services,
+    list_categories, list_services, list_variants, order_for_precheckout,
+    upsert_user,
+)
 
 router = Router()
+ALLOWED_DURATIONS = {1, 7, 14, 30, 60}
 
 
 class CategoryForm(StatesGroup):
@@ -18,10 +24,20 @@ class CategoryForm(StatesGroup):
 
 
 class ServiceForm(StatesGroup):
-    category = State()
+    category_id = State()
     name = State()
     description = State()
+
+
+class VariantForm(StatesGroup):
+    service_id = State()
+    duration = State()
     price = State()
+
+
+class StockForm(StatesGroup):
+    variant_id = State()
+    keys = State()
 
 
 def owner(user_id: int) -> bool:
@@ -29,6 +45,7 @@ def owner(user_id: int) -> bool:
 
 
 def home_keyboard(user_id: int):
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
     kb = InlineKeyboardBuilder()
     kb.button(text="🛍 Каталог", callback_data="catalog")
     if owner(user_id):
@@ -37,8 +54,22 @@ def home_keyboard(user_id: int):
     return kb.as_markup()
 
 
+async def show_admin(target):
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    kb = InlineKeyboardBuilder()
+    kb.button(text="➕ Добавить категорию", callback_data="category_add")
+    kb.button(text="➕ Добавить услугу", callback_data="service_add")
+    kb.button(text="🗓 Добавить тариф", callback_data="variant_add")
+    kb.button(text="🔑 Загрузить ключи", callback_data="stock_add")
+    kb.button(text="📊 Остатки склада", callback_data="inventory")
+    kb.button(text="↩️ Главное меню", callback_data="home")
+    kb.adjust(1)
+    await target.answer("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=kb.as_markup())
+
+
 @router.message(CommandStart())
 async def start(message: Message):
+    await upsert_user(message.from_user.id, message.from_user.username, message.from_user.full_name)
     await message.answer("🛒 <b>CrazyStore</b>\n\nДобро пожаловать!", reply_markup=home_keyboard(message.from_user.id))
 
 
@@ -50,6 +81,7 @@ async def home(call: CallbackQuery):
 
 @router.callback_query(F.data == "catalog")
 async def catalog(call: CallbackQuery):
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
     categories = await list_categories()
     kb = InlineKeyboardBuilder()
     for category in categories:
@@ -62,17 +94,106 @@ async def catalog(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("cat:"))
 async def category(call: CallbackQuery):
-    category_id = int(call.data.split(":", 1)[1])
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    try:
+        category_id = int(call.data.split(":", 1)[1])
+    except ValueError:
+        await call.answer("Некорректная категория.", show_alert=True)
+        return
     services = await list_services(category_id)
-    lines = ["📦 <b>Услуги</b>"]
-    for item in services:
-        lines.append(f"\n<b>{escape(item['name'])}</b> — {item['price_minor'] / 100:.2f}\n{escape(item['description'])}")
-    if not services:
-        lines.append("\nПока услуг нет.")
     kb = InlineKeyboardBuilder()
+    for item in services:
+        kb.button(text=item["name"], callback_data=f"service:{item['id']}")
     kb.button(text="↩️ К категориям", callback_data="catalog")
+    kb.adjust(1)
+    await call.message.edit_text("📦 <b>Выберите услугу</b>", reply_markup=kb.as_markup())
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("service:"))
+async def service(call: CallbackQuery):
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    try:
+        service_id = int(call.data.split(":", 1)[1])
+    except ValueError:
+        await call.answer("Некорректная услуга.", show_alert=True)
+        return
+    variants = await list_variants(service_id)
+    kb = InlineKeyboardBuilder()
+    lines = ["🗓 <b>Выберите срок действия</b>"]
+    for item in variants:
+        kb.button(
+            text=f"{item['duration_days']} дн. · {item['price_stars']} ⭐ · в наличии: {item['stock']}",
+            callback_data=f"buy:{item['id']}",
+        )
+    kb.button(text="↩️ Назад", callback_data="catalog")
+    kb.adjust(1)
+    if not variants:
+        lines.append("\nТарифы пока не добавлены.")
     await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup())
     await call.answer()
+
+
+@router.callback_query(F.data.startswith("buy:"))
+async def buy(call: CallbackQuery):
+    try:
+        variant_id = int(call.data.split(":", 1)[1])
+    except ValueError:
+        await call.answer("Некорректный тариф.", show_alert=True)
+        return
+    variant = await get_variant(variant_id)
+    if not variant:
+        await call.answer("Тариф недоступен.", show_alert=True)
+        return
+    payload = secrets.token_urlsafe(24)
+    order = await create_order(call.from_user.id, variant_id, payload)
+    if not order:
+        await call.answer("Ключей для этого тарифа пока нет.", show_alert=True)
+        return
+    await call.bot.send_invoice(
+        chat_id=call.from_user.id,
+        title=f"{variant['service_name']} · {variant['duration_days']} дней",
+        description=f"Цифровой ключ CrazyStore на {variant['duration_days']} дней",
+        payload=payload,
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"Ключ на {variant['duration_days']} дней", amount=order["amount_stars"])],
+    )
+    await call.answer("Счёт создан.")
+
+
+@router.pre_checkout_query()
+async def pre_checkout(query: PreCheckoutQuery):
+    order = await order_for_precheckout(query.invoice_payload, query.from_user.id, query.total_amount)
+    if not order:
+        await query.answer(ok=False, error_message="Заказ недоступен или ключи закончились. Вернитесь в каталог.")
+        return
+    await query.answer(ok=True)
+
+
+@router.message(F.successful_payment)
+async def successful_payment(message: Message):
+    payment = message.successful_payment
+    result = await fulfill_paid_order(
+        payment.invoice_payload,
+        message.from_user.id,
+        payment.total_amount,
+        payment.telegram_payment_charge_id,
+    )
+    if not result:
+        await message.answer("Оплата получена, но заказ не удалось автоматически сопоставить. Обратитесь в поддержку и укажите ID платежа.")
+        return
+    if not result["delivered"]:
+        await message.answer(
+            f"Оплата заказа #{result['order_id']} получена, но остаток ключей закончился в момент выдачи. "
+            "Пожалуйста, обратитесь в поддержку для завершения заказа."
+        )
+        return
+    await message.answer(
+        f"✅ <b>Оплата прошла!</b>\nЗаказ: #{result['order_id']}\n\n"
+        f"🔑 Ваш ключ:\n<code>{escape(result['key'])}</code>\n\n"
+        "Сохраните его в надёжном месте."
+    )
 
 
 @router.callback_query(F.data == "admin")
@@ -80,9 +201,13 @@ async def admin(call: CallbackQuery):
     if not owner(call.from_user.id):
         await call.answer("Нет доступа", show_alert=True)
         return
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
     kb = InlineKeyboardBuilder()
     kb.button(text="➕ Добавить категорию", callback_data="category_add")
     kb.button(text="➕ Добавить услугу", callback_data="service_add")
+    kb.button(text="🗓 Добавить тариф", callback_data="variant_add")
+    kb.button(text="🔑 Загрузить ключи", callback_data="stock_add")
+    kb.button(text="📊 Остатки склада", callback_data="inventory")
     kb.button(text="↩️ Назад", callback_data="home")
     kb.adjust(1)
     await call.message.edit_text("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=kb.as_markup())
@@ -90,7 +215,7 @@ async def admin(call: CallbackQuery):
 
 
 @router.callback_query(F.data == "category_add")
-async def category_add(call: CallbackQuery, state: FSMContext):
+async def category_add_start(call: CallbackQuery, state: FSMContext):
     if not owner(call.from_user.id):
         await call.answer("Нет доступа", show_alert=True)
         return
@@ -122,6 +247,7 @@ async def service_add_start(call: CallbackQuery, state: FSMContext):
     if not owner(call.from_user.id):
         await call.answer("Нет доступа", show_alert=True)
         return
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
     categories = await list_categories()
     if not categories:
         await call.answer("Сначала добавьте категорию.", show_alert=True)
@@ -147,6 +273,9 @@ async def service_choose_category(call: CallbackQuery, state: FSMContext):
 
 @router.message(ServiceForm.name)
 async def service_name(message: Message, state: FSMContext):
+    if not owner(message.from_user.id):
+        await state.clear()
+        return
     name = (message.text or "").strip()
     if not name or len(name) > 80:
         await message.answer("Название должно быть от 1 до 80 символов.")
@@ -158,37 +287,164 @@ async def service_name(message: Message, state: FSMContext):
 
 @router.message(ServiceForm.description)
 async def service_description(message: Message, state: FSMContext):
+    if not owner(message.from_user.id):
+        await state.clear()
+        return
     description = (message.text or "").strip()
     if len(description) > 500:
         await message.answer("Описание слишком длинное.")
         return
-    await state.update_data(description="" if description == "-" else description)
-    await state.set_state(ServiceForm.price)
-    await message.answer("Введите цену в формате 12.50:")
+    data = await state.get_data()
+    await add_service(data["category_id"], data["name"], "" if description == "-" else description)
+    await state.clear()
+    await message.answer("✅ Услуга добавлена. Теперь добавьте для неё тарифы.")
 
 
-@router.message(ServiceForm.price)
-async def service_price(message: Message, state: FSMContext):
+@router.callback_query(F.data == "variant_add")
+async def variant_add_start(call: CallbackQuery, state: FSMContext):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    services = await list_all_services()
+    if not services:
+        await call.answer("Сначала добавьте услугу.", show_alert=True)
+        return
+    kb = InlineKeyboardBuilder()
+    for item in services:
+        kb.button(text=f"{item['category_name']} · {item['name']}", callback_data=f"variantservice:{item['id']}")
+    kb.adjust(1)
+    await call.message.edit_text("Выберите услугу для нового тарифа:", reply_markup=kb.as_markup())
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("variantservice:"))
+async def variant_choose_service(call: CallbackQuery, state: FSMContext):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    await state.update_data(service_id=int(call.data.split(":", 1)[1]))
+    await state.set_state(VariantForm.duration)
+    await call.message.answer("Введите срок: 1, 7, 14, 30 или 60 дней.")
+    await call.answer()
+
+
+@router.message(VariantForm.duration)
+async def variant_duration(message: Message, state: FSMContext):
     if not owner(message.from_user.id):
         await state.clear()
         return
     try:
-        raw = (message.text or "").strip().replace(",", ".")
-        price_minor = round(float(raw) * 100)
-        if price_minor < 0 or price_minor > 100_000_000:
+        duration = int((message.text or "").strip())
+        if duration not in ALLOWED_DURATIONS:
             raise ValueError
     except ValueError:
-        await message.answer("Введите корректную неотрицательную цену.")
+        await message.answer("Допустимые сроки: 1, 7, 14, 30, 60.")
+        return
+    await state.update_data(duration=duration)
+    await state.set_state(VariantForm.price)
+    await message.answer("Введите цену в Telegram Stars (целое число, например 100):")
+
+
+@router.message(VariantForm.price)
+async def variant_price(message: Message, state: FSMContext):
+    if not owner(message.from_user.id):
+        await state.clear()
+        return
+    try:
+        price = int((message.text or "").strip())
+        if not 1 <= price <= 100000:
+            raise ValueError
+    except ValueError:
+        await message.answer("Цена должна быть целым числом от 1 до 100000 Stars.")
         return
     data = await state.get_data()
-    await add_service(data["category_id"], data["name"], data["description"], price_minor)
-    await state.clear()
-    await message.answer("✅ Услуга добавлена в каталог.")
-
-
-@router.message(Command("admin"))
-async def admin_command(message: Message):
-    if not owner(message.from_user.id):
-        await message.answer("Нет доступа.")
+    try:
+        await add_variant(data["service_id"], data["duration"], price)
+    except Exception:
+        await message.answer("Такой тариф уже существует для этой услуги.")
         return
-    await message.answer("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=home_keyboard(message.from_user.id))
+    await state.clear()
+    await message.answer("✅ Тариф добавлен. Теперь можно загрузить ключи для него.")
+
+
+@router.callback_query(F.data == "stock_add")
+async def stock_add_start(call: CallbackQuery, state: FSMContext):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    services = await list_all_services()
+    kb = InlineKeyboardBuilder()
+    for service_item in services:
+        kb.button(text=f"{service_item['category_name']} · {service_item['name']}", callback_data=f"stockservice:{service_item['id']}")
+    kb.adjust(1)
+    await call.message.edit_text("Выберите услугу для загрузки ключей:", reply_markup=kb.as_markup())
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("stockservice:"))
+async def stock_choose_service(call: CallbackQuery, state: FSMContext):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    service_id = int(call.data.split(":", 1)[1])
+    variants = await list_variants(service_id)
+    kb = InlineKeyboardBuilder()
+    for item in variants:
+        kb.button(text=f"{item['duration_days']} дн. · {item['price_stars']} ⭐", callback_data=f"stockvariant:{item['id']}")
+    kb.adjust(1)
+    if not variants:
+        await call.answer("Сначала добавьте тариф.", show_alert=True)
+        return
+    await call.message.edit_text("Выберите тариф для загрузки ключей:", reply_markup=kb.as_markup())
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("stockvariant:"))
+async def stock_choose_variant(call: CallbackQuery, state: FSMContext):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    await state.update_data(variant_id=int(call.data.split(":", 1)[1]))
+    await state.set_state(StockForm.keys)
+    await call.message.answer(
+        "Отправьте ключи одним сообщением: один ключ на строку.\n"
+        "Максимум 500 строк за раз. Повторяющиеся ключи будут пропущены."
+    )
+    await call.answer()
+
+
+@router.message(StockForm.keys)
+async def stock_save(message: Message, state: FSMContext):
+    if not owner(message.from_user.id):
+        await state.clear()
+        return
+    raw = (message.text or "").splitlines()
+    keys = list(dict.fromkeys(line.strip() for line in raw if line.strip()))
+    if not keys or len(keys) > 500 or any(len(key) > 512 for key in keys):
+        await message.answer("Нужно отправить от 1 до 500 ключей, каждый не длиннее 512 символов.")
+        return
+    data = await state.get_data()
+    added, duplicates = await add_keys(data["variant_id"], keys)
+    await state.clear()
+    await message.answer(f"✅ Добавлено ключей: {added}\nПропущено повторов: {duplicates}")
+
+
+@router.callback_query(F.data == "inventory")
+async def inventory(call: CallbackQuery):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    rows = await inventory_counts()
+    lines = ["📊 <b>Остатки склада CrazyStore</b>"]
+    for row in rows:
+        lines.append(
+            f"\n{escape(row['category'])} / {escape(row['service'])} · {row['duration_days']} дн. "
+            f"— {row['available']} шт. · {row['price_stars']} ⭐"
+        )
+    if not rows:
+        lines.append("\nПока нет тарифов и ключей.")
+    await call.message.edit_text("\n".join(lines), reply_markup=home_keyboard(call.from_user.id))
+    await call.answer()
