@@ -12,7 +12,7 @@ from app.db import (
     add_category, add_service, add_variant, add_keys, create_order,
     fulfill_paid_order, get_variant, inventory_counts, list_all_services,
     list_categories, list_services, list_variants, order_for_precheckout,
-    upsert_user,
+    upsert_user, user_orders, sales_stats,
 )
 
 router = Router()
@@ -48,6 +48,7 @@ def home_keyboard(user_id: int):
     from aiogram.utils.keyboard import InlineKeyboardBuilder
     kb = InlineKeyboardBuilder()
     kb.button(text="🛍 Каталог", callback_data="catalog")
+    kb.button(text="🧾 Мои заказы", callback_data="my_orders")
     if owner(user_id):
         kb.button(text="⚙️ Админ-панель", callback_data="admin")
     kb.adjust(1)
@@ -62,6 +63,7 @@ async def show_admin(target):
     kb.button(text="🗓 Добавить тариф", callback_data="variant_add")
     kb.button(text="🔑 Загрузить ключи", callback_data="stock_add")
     kb.button(text="📊 Остатки склада", callback_data="inventory")
+    kb.button(text="📈 Статистика", callback_data="stats")
     kb.button(text="↩️ Главное меню", callback_data="home")
     kb.adjust(1)
     await target.answer("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=kb.as_markup())
@@ -196,7 +198,49 @@ async def successful_payment(message: Message):
     )
 
 
-@router.callback_query(F.data == "admin")
+
+
+@router.callback_query(F.data == "my_orders")
+async def my_orders(call: CallbackQuery):
+    rows = await user_orders(call.from_user.id)
+    lines = ["🧾 <b>Ваши последние заказы</b>"]
+    labels = {
+        "pending": "Ожидает оплаты",
+        "paid": "Оплачен, требуется проверка выдачи",
+        "fulfilled": "Выдан",
+        "failed": "Истёк или отменён",
+    }
+    for row in rows:
+        lines.append(
+            f"\\nЗаказ #{row['id']} · {escape(row['service_name'])} · {row['duration_days']} дн. "
+            f"— {row['amount_stars']} ⭐\\nСтатус: {labels.get(row['status'], row['status'])}"
+        )
+    if not rows:
+        lines.append("\\nПокупок пока нет.")
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    kb = InlineKeyboardBuilder()
+    kb.button(text="↩️ Главное меню", callback_data="home")
+    await call.message.edit_text("\\n".join(lines), reply_markup=kb.as_markup())
+    await call.answer()
+
+
+@router.callback_query(F.data == "stats")
+async def stats(call: CallbackQuery):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    data = await sales_stats()
+    await call.message.edit_text(
+        "📈 <b>Статистика CrazyStore</b>\\n\\n"
+        f"Пользователей: {data['users']}\\n"
+        f"Всего заказов: {data['orders']}\\n"
+        f"Успешно выдано: {data['fulfilled']}\\n"
+        f"Выручка: {data['revenue']} ⭐\\n"
+        f"Свободных ключей на складе: {data['stock']}",
+        reply_markup=home_keyboard(call.from_user.id),
+    )
+    await call.answer()
+\n\n@router.callback_query(F.data == "admin")
 async def admin(call: CallbackQuery):
     if not owner(call.from_user.id):
         await call.answer("Нет доступа", show_alert=True)
@@ -208,6 +252,7 @@ async def admin(call: CallbackQuery):
     kb.button(text="🗓 Добавить тариф", callback_data="variant_add")
     kb.button(text="🔑 Загрузить ключи", callback_data="stock_add")
     kb.button(text="📊 Остатки склада", callback_data="inventory")
+    kb.button(text="📈 Статистика", callback_data="stats")
     kb.button(text="↩️ Назад", callback_data="home")
     kb.adjust(1)
     await call.message.edit_text("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=kb.as_markup())
