@@ -11,6 +11,7 @@ def read_id(name: str) -> int:
 @dataclass(frozen=True)
 class Config:
     token: str = os.getenv('BOT_TOKEN', '')
+    db_path: str = os.getenv('DB_PATH', 'store.db').strip() or 'store.db'
     owner_id: int = read_id('OWNER_ID')
     admin_ids: tuple[int, ...] = tuple(dict.fromkeys(
         ([read_id('OWNER_ID')] if read_id('OWNER_ID') else []) +
