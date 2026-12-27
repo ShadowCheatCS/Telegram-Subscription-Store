@@ -1,6 +1,11 @@
+from pathlib import Path
+
 import aiosqlite
 
-DB_PATH = 'store.db'
+from .config import config
+
+DB_PATH = config.db_path
+Path(DB_PATH).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
 
 async def init_db() -> None:
     async with aiosqlite.connect(DB_PATH) as db:
