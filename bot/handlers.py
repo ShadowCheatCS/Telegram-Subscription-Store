@@ -51,14 +51,14 @@ async def start(message: Message):
     await message.answer(
         f"👋 Добро пожаловать, {escape(user.first_name)}!\n\n"
         "Здесь находится каталог цифровых подписок и услуг.",
-        reply_markup=main_menu(call.from_user.id)
+        reply_markup=main_menu(message.from_user.id)
     )
 
 
 @router.callback_query(F.data == "home")
 async def home(call: CallbackQuery, state: FSMContext):
     await state.clear()
-    await call.message.edit_text("🏠 Главное меню", reply_markup=main_menu())
+    await call.message.edit_text("🏠 Главное меню", reply_markup=main_menu(call.from_user.id))
     await call.answer()
 
 
