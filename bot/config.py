@@ -13,5 +13,6 @@ class Config:
     )
     reviews_url: str = os.getenv('REVIEWS_URL', '')
     support_url: str = os.getenv('SUPPORT_URL', '')
+    reviews_chat_id: str = os.getenv('REVIEWS_CHAT_ID', '')
 
 config = Config()
