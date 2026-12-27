@@ -280,15 +280,15 @@ async def payment_settings(call: CallbackQuery):
     kb.button(text="↩️ В админ-панель", callback_data="admin")
     kb.adjust(1)
     await call.message.edit_text(
-        "💳 <b>Настройка платежей CrazyStore</b>\\n\\n"
-        "Цифровые ключи внутри Telegram: <b>Telegram Stars</b> (обязательный способ оплаты).\\n"
-        "RollyPay: только для отдельных внешних услуг, если их оплата через внешнюю систему разрешена.\\n\\n"
-        f"Статус RollyPay: {overall}\\n"
-        f"API Key: {api_status}\\n"
-        f"Webhook Secret: {webhook_status}\\n\\n"
+        "💳 <b>Настройка платежей CrazyStore</b>\n\n"
+        "Цифровые ключи внутри Telegram: <b>Telegram Stars</b> (обязательный способ оплаты).\n"
+        "RollyPay: только для отдельных внешних услуг, если их оплата через внешнюю систему разрешена.\n\n"
+        f"Статус RollyPay: {overall}\n"
+        f"API Key: {api_status}\n"
+        f"Webhook Secret: {webhook_status}\n\n"
         "Секретные значения нельзя вводить в чат бота или хранить в сообщениях. "
         "Их должен настраивать совершеннолетний владелец платёжного аккаунта в защищённых переменных окружения хостинга: "
-        "<code>ROLLYPAY_API_KEY</code> и <code>ROLLYPAY_SIGNING_SECRET</code>.\\n"
+        "<code>ROLLYPAY_API_KEY</code> и <code>ROLLYPAY_SIGNING_SECRET</code>.\n"
         "Адрес уведомлений: <code>/webhooks/rollypay</code>. "
         "Наличие переменных ещё не подтверждает совместимость webhook с настройками провайдера.",
         reply_markup=kb.as_markup(),
