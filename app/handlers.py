@@ -240,7 +240,9 @@ async def stats(call: CallbackQuery):
         reply_markup=home_keyboard(call.from_user.id),
     )
     await call.answer()
-\n\n@router.callback_query(F.data == "admin")
+
+
+@router.callback_query(F.data == "admin")
 async def admin(call: CallbackQuery):
     if not owner(call.from_user.id):
         await call.answer("Нет доступа", show_alert=True)
