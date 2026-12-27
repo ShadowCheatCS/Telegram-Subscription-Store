@@ -214,18 +214,18 @@ async def my_orders(call: CallbackQuery):
     }
     for row in rows:
         lines.append(
-            f"\\nЗаказ #{row['id']} · {escape(row['service_name'])} · {row['duration_days']} дн. "
-            f"— {row['amount_stars']} ⭐\\nСтатус: {labels.get(row['status'], row['status'])}"
+            f"\nЗаказ #{row['id']} · {escape(row['service_name'])} · {row['duration_days']} дн. "
+            f"— {row['amount_stars']} ⭐\nСтатус: {labels.get(row['status'], row['status'])}"
         )
     for row in rows:
         if row["status"] == "fulfilled" and row["delivered_key"]:
-            lines.append(f"\\nКлюч заказа #{row['id']}: <code>{escape(row['delivered_key'])}</code>")
+            lines.append(f"\nКлюч заказа #{row['id']}: <code>{escape(row['delivered_key'])}</code>")
     if not rows:
-        lines.append("\\nПокупок пока нет.")
+        lines.append("\nПокупок пока нет.")
     from aiogram.utils.keyboard import InlineKeyboardBuilder
     kb = InlineKeyboardBuilder()
     kb.button(text="↩️ Главное меню", callback_data="home")
-    await call.message.edit_text("\\n".join(lines), reply_markup=kb.as_markup())
+    await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup())
     await call.answer()
 
 
@@ -236,11 +236,11 @@ async def stats(call: CallbackQuery):
         return
     data = await sales_stats()
     await call.message.edit_text(
-        "📈 <b>Статистика CrazyStore</b>\\n\\n"
-        f"Пользователей: {data['users']}\\n"
-        f"Всего заказов: {data['orders']}\\n"
-        f"Успешно выдано: {data['fulfilled']}\\n"
-        f"Выручка: {data['revenue']} ⭐\\n"
+        "📈 <b>Статистика CrazyStore</b>\n\n"
+        f"Пользователей: {data['users']}\n"
+        f"Всего заказов: {data['orders']}\n"
+        f"Успешно выдано: {data['fulfilled']}\n"
+        f"Выручка: {data['revenue']} ⭐\n"
         f"Свободных ключей на складе: {data['stock']}",
         reply_markup=home_keyboard(call.from_user.id),
     )
