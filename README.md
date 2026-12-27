@@ -1,22 +1,31 @@
-# Telegram Subscription Store
+# CrazyStore
 
-Telegram bot starter for a general-purpose store of permitted digital subscriptions and services.
+Telegram shop foundation built with Python, Aiogram 3 and SQLite.
 
-## Included
-- Start-command registration in SQLite
-- Main menu with catalog, profile, reviews and support
-- Profile card with Telegram ID, username, registration date, purchase count and balance
-- Telegram avatar retrieval through the Bot API when a profile photo is available
-- Admin-only overview with user, completed-order and review counts
-- Review flow: users can review only their own completed order, select 1–5 stars and submit one text review; the database enforces one review per order
-- Optional publication of submitted reviews to a configured Telegram group
+## Current functionality
+- /start registration and CrazyStore main menu
+- Catalog navigation: categories to services
+- Owner/admin-only management panel
+- Add, list and archive categories and services
+- User lookup and administrator balance adjustments with an audit history
+- User profiles and reviews for completed orders
 
-## Configure
-1. Create a bot with @BotFather.
-2. Copy .env.example to .env.
-3. Set BOT_TOKEN, OWNER_ID or ADMIN_IDS, SUPPORT_URL and optionally REVIEWS_CHAT_ID. Set DB_PATH to the persistent file path provided by your hosting provider (for example, `store.db` if the project directory is persistent).
-4. Add the bot to the reviews group and grant permission to post, if using REVIEWS_CHAT_ID.
-5. Install dependencies with pip install -r requirements.txt.
-6. Run python main.py.
+## Owner setup
+Owner Telegram ID: 6780071717. Set OWNER_ID=6780071717 in the hosting environment.
 
-Never commit .env or share your bot token. The project currently has no payment processing, balance top-up, product delivery or automatic access granting. Those workflows require a legitimate product definition and a verified payment provider. The catalog is intentionally a placeholder. SQLite uses `DB_PATH` from the environment and defaults to `store.db`. The database file survives ordinary process restarts only when the configured directory is on persistent host storage; a temporary container filesystem may be cleared by the host.
+## Deploy on Bothost
+1. Upload this repository or its ZIP archive to a Python service.
+2. Install dependencies from requirements.txt.
+3. Set BOT_TOKEN from @BotFather in the hosting environment. Never commit it.
+4. Set OWNER_ID=6780071717 and SUPPORT_URL.
+5. Set DB_PATH to a persistent storage path provided by the host.
+6. Start command: python main.py.
+
+## Payment and key delivery status
+Payment processing, stock-based key delivery and duration-based variants are not implemented yet. Do not mark an order paid based on a browser redirect. Any provider integration must use its official API, verified server-to-server notifications, idempotency and reconciliation. Digital goods sold inside Telegram bots must follow Telegram's current Stars requirements; external checkout must not be used to bypass platform rules.
+
+## Security
+- Never commit .env, bot tokens, payment secrets or customer key stock.
+- Store secrets only in hosting environment variables.
+- Keep operational repositories private where appropriate.
+- Store SQLite data on persistent host storage to survive restarts.
