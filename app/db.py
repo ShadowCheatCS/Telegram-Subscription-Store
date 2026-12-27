@@ -284,7 +284,8 @@ async def inventory_counts():
 async def user_orders(telegram_id: int):
     async with await connect() as db:
         cur = await db.execute(
-            "SELECT o.id,o.status,o.amount_stars,o.created_at,s.name AS service_name,v.duration_days "
+            "SELECT o.id,o.status,o.amount_stars,o.created_at,s.name AS service_name,v.duration_days,"
+            "(SELECT k.key_value FROM key_stock k WHERE k.order_id=o.id AND k.status='sold' LIMIT 1) AS delivered_key "
             "FROM orders o JOIN variants v ON v.id=o.variant_id "
             "JOIN services s ON s.id=v.service_id WHERE o.telegram_id=? "
             "ORDER BY o.id DESC LIMIT 20",
