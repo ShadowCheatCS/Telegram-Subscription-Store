@@ -26,7 +26,15 @@ async def init_db() -> None:
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )''')
-        await db.execute('''CREATE TABLE IF NOT EXISTS products (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            name TEXT NOT NULL,\n            description TEXT NOT NULL DEFAULT '',\n            price REAL NOT NULL CHECK(price >= 0),\n            active INTEGER NOT NULL DEFAULT 1,\n            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n        )''')\n        await db.execute('''CREATE TABLE IF NOT EXISTS reviews (
+        await db.execute('''CREATE TABLE IF NOT EXISTS products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            price REAL NOT NULL CHECK(price >= 0),
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )''')
+        await db.execute('''CREATE TABLE IF NOT EXISTS reviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             telegram_id INTEGER NOT NULL,
             order_id INTEGER NOT NULL UNIQUE,
