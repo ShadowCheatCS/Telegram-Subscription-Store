@@ -12,6 +12,7 @@ from .config import config
 from .database import (
     upsert_user, get_user, get_reviewable_orders, add_review,
     get_recent_reviews, get_admin_stats, list_products, add_product, delete_product,
+    list_categories, add_category, delete_category, add_service, find_users, change_balance,
 )
 from .keyboards import main_menu, back_menu
 
@@ -21,6 +22,20 @@ log = logging.getLogger(__name__)
 
 class ReviewForm(StatesGroup):
     waiting_for_comment = State()
+
+class CategoryForm(StatesGroup):
+    waiting_for_name = State()
+
+class ServiceForm(StatesGroup):
+    waiting_for_category = State()
+    waiting_for_name = State()
+    waiting_for_description = State()
+    waiting_for_price = State()
+
+class BalanceForm(StatesGroup):
+    waiting_for_user = State()
+    waiting_for_amount = State()
+    waiting_for_note = State()
 
 class ProductForm(StatesGroup):
     waiting_for_name = State()
@@ -324,3 +339,189 @@ async def product_delete(call: CallbackQuery):
     kb.button(text="↩️ В админ-панель", callback_data="admin")
     kb.adjust(1)
     await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup(), parse_mode="HTML")
+
+
+# Category management
+@router.callback_query(F.data == "category_add")
+async def category_add_start(call: CallbackQuery, state: FSMContext):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.", show_alert=True); return
+    await state.set_state(CategoryForm.waiting_for_name)
+    await call.message.answer("Введите название новой категории:")
+    await call.answer()
+
+@router.message(CategoryForm.waiting_for_name)
+async def category_add_finish(message: Message, state: FSMContext):
+    if message.from_user.id not in config.admin_ids:
+        await state.clear(); return
+    name=(message.text or "").strip()
+    if not name or len(name)>60:
+        await message.answer("Название должно быть от 1 до 60 символов."); return
+    try:
+        await add_category(name)
+    except Exception:
+        await message.answer("Такая категория уже существует или произошла ошибка."); return
+    await state.clear()
+    await message.answer("✅ Категория добавлена.")
+
+@router.callback_query(F.data == "category_list")
+async def category_list(call: CallbackQuery):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.", show_alert=True); return
+    categories=await list_categories(active_only=False)
+    kb=InlineKeyboardBuilder(); lines=["📁 <b>Категории</b>"]
+    for c in categories:
+        lines.append(f"\n#{c['id']} · {escape(c['name'])} · {'активна' if c['active'] else 'скрыта'}")
+        if c["active"]:
+            kb.button(text=f"🗑 Удалить: {c['name'][:30]}",callback_data=f"category_delete:{c['id']}")
+    if not categories: lines.append("\nКатегорий пока нет.")
+    kb.button(text="↩️ В админ-панель",callback_data="admin"); kb.adjust(1)
+    await call.message.edit_text("\n".join(lines),reply_markup=kb.as_markup(),parse_mode="HTML")
+    await call.answer()
+
+@router.callback_query(F.data.startswith("category_delete:"))
+async def category_delete(call: CallbackQuery):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.",show_alert=True); return
+    try: category_id=int(call.data.split(":")[1])
+    except (ValueError,IndexError):
+        await call.answer("Некорректная категория.",show_alert=True); return
+    ok=await delete_category(category_id)
+    await call.answer("Категория скрыта вместе с её услугами." if ok else "Категория не найдена.")
+    categories=await list_categories(active_only=False)
+    kb=InlineKeyboardBuilder(); lines=["📁 <b>Категории</b>"]
+    for c in categories:
+        lines.append(f"\n#{c['id']} · {escape(c['name'])} · {'активна' if c['active'] else 'скрыта'}")
+        if c["active"]: kb.button(text=f"🗑 Удалить: {c['name'][:30]}",callback_data=f"category_delete:{c['id']}")
+    kb.button(text="↩️ В админ-панель",callback_data="admin"); kb.adjust(1)
+    await call.message.edit_text("\n".join(lines),reply_markup=kb.as_markup(),parse_mode="HTML")
+
+# Services are products grouped under a category.
+@router.callback_query(F.data == "service_add")
+async def service_add_start(call: CallbackQuery,state: FSMContext):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.",show_alert=True); return
+    cats=await list_categories()
+    if not cats:
+        await call.answer("Сначала создайте категорию.",show_alert=True); return
+    kb=InlineKeyboardBuilder()
+    for c in cats: kb.button(text=c["name"],callback_data=f"service_category:{c['id']}")
+    kb.button(text="Отмена",callback_data="admin"); kb.adjust(1)
+    await call.message.edit_text("Выберите категорию услуги:",reply_markup=kb.as_markup())
+    await call.answer()
+
+@router.callback_query(F.data.startswith("service_category:"))
+async def service_choose_category(call: CallbackQuery,state: FSMContext):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.",show_alert=True); return
+    try: cid=int(call.data.split(":")[1])
+    except (ValueError,IndexError):
+        await call.answer("Некорректная категория.",show_alert=True); return
+    if not any(c["id"]==cid for c in await list_categories()):
+        await call.answer("Категория недоступна.",show_alert=True); return
+    await state.update_data(category_id=cid)
+    await state.set_state(ServiceForm.waiting_for_name)
+    await call.message.answer("Введите название услуги:")
+    await call.answer()
+
+@router.message(ServiceForm.waiting_for_name)
+async def service_name(message: Message,state: FSMContext):
+    if message.from_user.id not in config.admin_ids: await state.clear(); return
+    name=(message.text or "").strip()
+    if not name or len(name)>80:
+        await message.answer("Название должно быть от 1 до 80 символов."); return
+    await state.update_data(name=name); await state.set_state(ServiceForm.waiting_for_description)
+    await message.answer("Введите описание (до 500 символов), либо отправьте дефис -:")
+
+@router.message(ServiceForm.waiting_for_description)
+async def service_description(message: Message,state: FSMContext):
+    desc=(message.text or "").strip()
+    if len(desc)>500:
+        await message.answer("Максимум 500 символов."); return
+    await state.update_data(description="" if desc=="-" else desc)
+    await state.set_state(ServiceForm.waiting_for_price)
+    await message.answer("Введите цену числом, например 9.99:")
+
+@router.message(ServiceForm.waiting_for_price)
+async def service_price(message: Message,state: FSMContext):
+    if message.from_user.id not in config.admin_ids: await state.clear(); return
+    try:
+        price=float((message.text or "").strip().replace(",","."))
+        if not 0<=price<=1000000: raise ValueError
+    except ValueError:
+        await message.answer("Введите корректную цену."); return
+    data=await state.get_data()
+    await add_service(data["name"],data["description"],price,data["category_id"])
+    await state.clear()
+    await message.answer("✅ Услуга добавлена в выбранную категорию.")
+
+# Admin bonus-balance adjustment. Amount can be positive or negative.
+@router.callback_query(F.data == "balance_user")
+async def balance_user_start(call: CallbackQuery,state: FSMContext):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.",show_alert=True); return
+    await state.set_state(BalanceForm.waiting_for_user)
+    await call.message.answer("Отправьте Telegram ID пользователя или его username (можно с @):")
+    await call.answer()
+
+@router.message(BalanceForm.waiting_for_user)
+async def balance_find_user(message: Message,state: FSMContext):
+    if message.from_user.id not in config.admin_ids: await state.clear(); return
+    query=(message.text or "").strip()
+    if not query or len(query)>100:
+        await message.answer("Введите Telegram ID или username."); return
+    users=await find_users(query)
+    if not users:
+        await message.answer("Пользователь не найден. Он должен хотя бы раз запустить бота."); return
+    if len(users)>1:
+        kb=InlineKeyboardBuilder()
+        for u in users:
+            label=f"{u['full_name']} (@{u['username']})" if u["username"] else u["full_name"]
+            kb.button(text=f"{label[:35]} · ID {u['telegram_id']}",callback_data=f"balance_select:{u['telegram_id']}")
+        kb.adjust(1)
+        await message.answer("Выберите пользователя:",reply_markup=kb.as_markup())
+        return
+    await state.update_data(telegram_id=users[0]["telegram_id"])
+    await state.set_state(BalanceForm.waiting_for_amount)
+    await message.answer(f"Пользователь: {users[0]['full_name']} · баланс {users[0]['balance']:.2f}\nВведите сумму: положительная — начислить, отрицательная — списать.")
+
+@router.callback_query(F.data.startswith("balance_select:"))
+async def balance_select_user(call: CallbackQuery,state: FSMContext):
+    if call.from_user.id not in config.admin_ids:
+        await call.answer("Нет доступа.",show_alert=True); return
+    try: uid=int(call.data.split(":")[1])
+    except (ValueError,IndexError):
+        await call.answer("Некорректный пользователь.",show_alert=True); return
+    user=await find_users(str(uid),limit=1)
+    if not user:
+        await call.answer("Пользователь не найден.",show_alert=True); return
+    await state.update_data(telegram_id=uid)
+    await state.set_state(BalanceForm.waiting_for_amount)
+    await call.message.answer(f"Пользователь: {user[0]['full_name']} · баланс {user[0]['balance']:.2f}\nВведите сумму: + для начисления, - для списания.")
+    await call.answer()
+
+@router.message(BalanceForm.waiting_for_amount)
+async def balance_amount(message: Message,state: FSMContext):
+    if message.from_user.id not in config.admin_ids: await state.clear(); return
+    try:
+        amount=float((message.text or "").strip().replace(",","."))
+        if amount==0 or abs(amount)>1000000: raise ValueError
+    except ValueError:
+        await message.answer("Введите ненулевую сумму, например 10 или -5."); return
+    await state.update_data(amount=amount)
+    await state.set_state(BalanceForm.waiting_for_note)
+    await message.answer("Укажите причину операции (до 150 символов):")
+
+@router.message(BalanceForm.waiting_for_note)
+async def balance_note(message: Message,state: FSMContext):
+    if message.from_user.id not in config.admin_ids: await state.clear(); return
+    note=(message.text or "").strip()
+    if len(note)>150:
+        await message.answer("Максимум 150 символов."); return
+    data=await state.get_data()
+    ok=await change_balance(data["telegram_id"],data["amount"],note,message.from_user.id)
+    await state.clear()
+    if ok:
+        await message.answer(f"✅ Баланс обновлён на {data['amount']:+.2f}. Причина: {escape(note) if note else 'не указана'}")
+    else:
+        await message.answer("Операция не выполнена: пользователь не найден или недостаточно средств.")
