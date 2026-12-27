@@ -49,6 +49,7 @@ def home_keyboard(user_id: int):
     kb = InlineKeyboardBuilder()
     kb.button(text="🛍 Каталог", callback_data="catalog")
     kb.button(text="🧾 Мои заказы", callback_data="my_orders")
+    kb.button(text="🧰 Другие товары и услуги", callback_data="external_catalog")
     if owner(user_id):
         kb.button(text="⚙️ Админ-панель", callback_data="admin")
     kb.adjust(1)
@@ -64,6 +65,7 @@ async def show_admin(target):
     kb.button(text="🔑 Загрузить ключи", callback_data="stock_add")
     kb.button(text="📊 Остатки склада", callback_data="inventory")
     kb.button(text="📈 Статистика", callback_data="stats")
+    kb.button(text="➕ Внешний товар/услуга · RollyPay", callback_data="external_offer_add")
     kb.button(text="↩️ Главное меню", callback_data="home")
     kb.adjust(1)
     await target.answer("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=kb.as_markup())
