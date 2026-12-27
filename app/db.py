@@ -169,6 +169,14 @@ async def get_variant(variant_id: int):
 async def create_order(telegram_id: int, variant_id: int, payload: str):
     async with await connect() as db:
         await db.execute("BEGIN IMMEDIATE")
+        # Release inventory held by abandoned invoices after one hour.
+        await db.execute(
+            "UPDATE key_stock SET order_id=NULL WHERE status='available' AND order_id IN "
+            "(SELECT id FROM orders WHERE status='pending' AND created_at < datetime('now','-1 hour'))"
+        )
+        await db.execute(
+            "UPDATE orders SET status='failed' WHERE status='pending' AND created_at < datetime('now','-1 hour')"
+        )
         cur = await db.execute(
             "SELECT v.price_stars FROM variants v JOIN services s ON s.id=v.service_id "
             "WHERE v.id=? AND v.active=1 AND s.active=1",
@@ -190,6 +198,14 @@ async def create_order(telegram_id: int, variant_id: int, payload: str):
             (payload, telegram_id, variant_id, variant["price_stars"]),
         )
         order_id = cur.lastrowid
+        cur = await db.execute(
+            "UPDATE key_stock SET order_id=? WHERE id=(SELECT id FROM key_stock "
+            "WHERE variant_id=? AND status='available' AND order_id IS NULL ORDER BY id LIMIT 1)",
+            (order_id, variant_id),
+        )
+        if cur.rowcount != 1:
+            await db.rollback()
+            return None
         await db.commit()
         return {"id": order_id, "amount_stars": variant["price_stars"]}
 
@@ -198,7 +214,7 @@ async def order_for_precheckout(payload: str, telegram_id: int, amount: int):
     async with await connect() as db:
         cur = await db.execute(
             "SELECT o.id,o.status,o.amount_stars,o.variant_id,"
-            "(SELECT COUNT(*) FROM key_stock k WHERE k.variant_id=o.variant_id AND k.status='available') AS stock "
+            "(SELECT COUNT(*) FROM key_stock k WHERE k.variant_id=o.variant_id AND k.status='available' AND k.order_id=o.id) AS stock "
             "FROM orders o WHERE o.payload=? AND o.telegram_id=?",
             (payload, telegram_id),
         )
@@ -217,10 +233,21 @@ async def fulfill_paid_order(payload: str, telegram_id: int, amount: int, charge
             (payload, telegram_id),
         )
         order = await cur.fetchone()
-        if not order or order["status"] not in ("pending", "paid") or order["amount_stars"] != amount:
+        if not order or order["amount_stars"] != amount:
             await db.rollback()
             return None
-        cur = await db.execute("SELECT key_value FROM key_stock WHERE variant_id=? AND status='available' ORDER BY id LIMIT 1", (order["variant_id"],))
+        if order["status"] == "fulfilled":
+            cur = await db.execute("SELECT key_value FROM key_stock WHERE order_id=? AND status='sold'", (order["id"],))
+            existing = await cur.fetchone()
+            await db.commit()
+            return {"delivered": bool(existing), "key": existing["key_value"] if existing else None, "order_id": order["id"]}
+        if order["status"] not in ("pending", "paid"):
+            await db.rollback()
+            return None
+        cur = await db.execute(
+            "SELECT id,key_value FROM key_stock WHERE variant_id=? AND order_id=? AND status='available' LIMIT 1",
+            (order["variant_id"], order["id"]),
+        )
         stock = await cur.fetchone()
         if not stock:
             await db.execute(
@@ -230,8 +257,8 @@ async def fulfill_paid_order(payload: str, telegram_id: int, amount: int, charge
             await db.commit()
             return {"delivered": False, "key": None, "order_id": order["id"]}
         await db.execute(
-            "UPDATE key_stock SET status='sold',order_id=? WHERE id=(SELECT id FROM key_stock WHERE variant_id=? AND status='available' ORDER BY id LIMIT 1)",
-            (order["id"], order["variant_id"]),
+            "UPDATE key_stock SET status='sold' WHERE id=? AND order_id=? AND status='available'",
+            (stock["id"], order["id"]),
         )
         await db.execute(
             "UPDATE orders SET status='fulfilled',telegram_charge_id=?,paid_at=COALESCE(paid_at,CURRENT_TIMESTAMP) WHERE id=?",
@@ -245,7 +272,7 @@ async def inventory_counts():
     async with await connect() as db:
         cur = await db.execute(
             "SELECT c.name AS category,s.name AS service,v.duration_days,v.price_stars,"
-            "SUM(CASE WHEN k.status='available' THEN 1 ELSE 0 END) AS available "
+            "SUM(CASE WHEN k.status='available' AND k.order_id IS NULL THEN 1 ELSE 0 END) AS available "
             "FROM variants v JOIN services s ON s.id=v.service_id "
             "JOIN categories c ON c.id=s.category_id LEFT JOIN key_stock k ON k.variant_id=v.id "
             "GROUP BY v.id ORDER BY c.name,s.name,v.duration_days"
