@@ -51,7 +51,7 @@ async def start(message: Message):
     await message.answer(
         f"👋 Добро пожаловать, {escape(user.first_name)}!\n\n"
         "Здесь находится каталог цифровых подписок и услуг.",
-        reply_markup=main_menu()
+        reply_markup=main_menu(call.from_user.id)
     )
 
 
