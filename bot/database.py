@@ -26,7 +26,7 @@ async def init_db() -> None:
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )''')
-        await db.execute('''CREATE TABLE IF NOT EXISTS reviews (
+        await db.execute('''CREATE TABLE IF NOT EXISTS products (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            name TEXT NOT NULL,\n            description TEXT NOT NULL DEFAULT '',\n            price REAL NOT NULL CHECK(price >= 0),\n            active INTEGER NOT NULL DEFAULT 1,\n            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n        )''')\n        await db.execute('''CREATE TABLE IF NOT EXISTS reviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             telegram_id INTEGER NOT NULL,
             order_id INTEGER NOT NULL UNIQUE,
@@ -99,3 +99,28 @@ async def get_admin_stats():
         cur = await db.execute('SELECT COUNT(*) FROM reviews')
         reviews = (await cur.fetchone())[0]
         return users, completed, reviews
+
+
+async def list_products(active_only: bool = True):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        query = "SELECT * FROM products WHERE active=1 ORDER BY id DESC" if active_only else "SELECT * FROM products ORDER BY id DESC"
+        cur = await db.execute(query)
+        return await cur.fetchall()
+
+async def add_product(name: str, description: str, price: float) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO products (name, description, price) VALUES (?, ?, ?)",
+            (name, description, price)
+        )
+        await db.commit()
+        return cur.lastrowid
+
+async def delete_product(product_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "UPDATE products SET active=0 WHERE id=? AND active=1", (product_id,)
+        )
+        await db.commit()
+        return cur.rowcount > 0
