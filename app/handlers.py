@@ -49,7 +49,6 @@ def home_keyboard(user_id: int):
     kb = InlineKeyboardBuilder()
     kb.button(text="🛍 Каталог", callback_data="catalog")
     kb.button(text="🧾 Мои заказы", callback_data="my_orders")
-    kb.button(text="🧰 Другие товары и услуги", callback_data="external_catalog")
     if owner(user_id):
         kb.button(text="⚙️ Админ-панель", callback_data="admin")
     kb.adjust(1)
@@ -65,7 +64,6 @@ async def show_admin(target):
     kb.button(text="🔑 Загрузить ключи", callback_data="stock_add")
     kb.button(text="📊 Остатки склада", callback_data="inventory")
     kb.button(text="📈 Статистика", callback_data="stats")
-    kb.button(text="➕ Внешний товар/услуга · RollyPay", callback_data="external_offer_add")
     kb.button(text="↩️ Главное меню", callback_data="home")
     kb.adjust(1)
     await target.answer("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=kb.as_markup())
@@ -260,9 +258,41 @@ async def admin(call: CallbackQuery):
     kb.button(text="🔑 Загрузить ключи", callback_data="stock_add")
     kb.button(text="📊 Остатки склада", callback_data="inventory")
     kb.button(text="📈 Статистика", callback_data="stats")
+    kb.button(text="💳 Настройка платежей", callback_data="payment_settings")
     kb.button(text="↩️ Назад", callback_data="home")
     kb.adjust(1)
     await call.message.edit_text("⚙️ <b>Админ-панель CrazyStore</b>", reply_markup=kb.as_markup())
+    await call.answer()
+
+
+@router.callback_query(F.data == "payment_settings")
+async def payment_settings(call: CallbackQuery):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    api_ready = bool(settings.rollypay_api_key)
+    webhook_ready = bool(settings.rollypay_signing_secret)
+    api_status = "✅ задан" if api_ready else "❌ не задан"
+    webhook_status = "✅ задан" if webhook_ready else "❌ не задан"
+    overall = "🟢 Переменные найдены" if api_ready and webhook_ready else "🟠 Требуется настройка"
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    kb = InlineKeyboardBuilder()
+    kb.button(text="↩️ В админ-панель", callback_data="admin")
+    kb.adjust(1)
+    await call.message.edit_text(
+        "💳 <b>Настройка платежей CrazyStore</b>\\n\\n"
+        "Цифровые ключи внутри Telegram: <b>Telegram Stars</b> (обязательный способ оплаты).\\n"
+        "RollyPay: только для отдельных внешних услуг, если их оплата через внешнюю систему разрешена.\\n\\n"
+        f"Статус RollyPay: {overall}\\n"
+        f"API Key: {api_status}\\n"
+        f"Webhook Secret: {webhook_status}\\n\\n"
+        "Секретные значения нельзя вводить в чат бота или хранить в сообщениях. "
+        "Их должен настраивать совершеннолетний владелец платёжного аккаунта в защищённых переменных окружения хостинга: "
+        "<code>ROLLYPAY_API_KEY</code> и <code>ROLLYPAY_SIGNING_SECRET</code>.\\n"
+        "Адрес уведомлений: <code>/webhooks/rollypay</code>. "
+        "Наличие переменных ещё не подтверждает совместимость webhook с настройками провайдера.",
+        reply_markup=kb.as_markup(),
+    )
     await call.answer()
 
 
