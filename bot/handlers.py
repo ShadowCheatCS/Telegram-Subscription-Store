@@ -84,15 +84,40 @@ async def home(call: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "catalog")
 async def catalog(call: CallbackQuery):
-    products = await list_products()
-    lines = ["🛍 <b>Каталог цифровых подписок и услуг</b>"]
+    categories = await list_categories()
     kb = InlineKeyboardBuilder()
-    if products:
-        for p in products:
-            lines.append(f"\n<b>{escape(p['name'])}</b> — {p['price']:.2f}\n{escape(p['description'])}")
-    else:
-        lines.append("\nПока товаров нет.")
+    lines = ["🛍 <b>Каталог CrazyStore</b>", "\nВыберите категорию:"]
+    for category in categories:
+        kb.button(text=category["name"], callback_data=f"catalog_category:{category['id']}")
+    if not categories:
+        lines.append("\nКатегории пока не добавлены.")
     kb.button(text="↩️ Назад", callback_data="home")
+    kb.adjust(1)
+    await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup(), parse_mode="HTML")
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("catalog_category:"))
+async def catalog_category(call: CallbackQuery):
+    try:
+        category_id = int(call.data.split(":")[1])
+    except (ValueError, IndexError):
+        await call.answer("Некорректная категория.", show_alert=True)
+        return
+    categories = await list_categories()
+    category = next((item for item in categories if item["id"] == category_id), None)
+    if not category:
+        await call.answer("Категория недоступна.", show_alert=True)
+        return
+    products = await list_products()
+    products = [item for item in products if item["category_id"] == category_id]
+    lines = [f"🛍 <b>{escape(category['name'])}</b>"]
+    kb = InlineKeyboardBuilder()
+    for product in products:
+        lines.append(f"\n<b>{escape(product['name'])}</b> — {product['price']:.2f}\n{escape(product['description'])}")
+    if not products:
+        lines.append("\nВ этой категории пока нет услуг.")
+    kb.button(text="↩️ К категориям", callback_data="catalog")
     kb.adjust(1)
     await call.message.edit_text("\n".join(lines), reply_markup=kb.as_markup(), parse_mode="HTML")
     await call.answer()
@@ -238,8 +263,11 @@ async def admin_panel(call: CallbackQuery):
     users, completed, reviews_count = await get_admin_stats()
     products = await list_products(active_only=False)
     kb = InlineKeyboardBuilder()
-    kb.button(text="➕ Добавить товар", callback_data="product_add")
+    kb.button(text="➕ Добавить категорию", callback_data="category_add")
+    kb.button(text="📁 Список категорий", callback_data="category_list")
+    kb.button(text="➕ Добавить услугу", callback_data="service_add")
     kb.button(text="📦 Список товаров", callback_data="product_list")
+    kb.button(text="💰 Изменить баланс", callback_data="balance_user")
     kb.button(text="↩️ Назад", callback_data="home")
     kb.adjust(1)
     await call.message.edit_text(
