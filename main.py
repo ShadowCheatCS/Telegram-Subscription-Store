@@ -31,6 +31,8 @@ async def main() -> None:
     site = web.TCPSite(runner, settings.web_host, settings.web_port)
     await site.start()
     try:
+        # Telegram polling cannot receive updates while a webhook is configured.
+        await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
     finally:
         await runner.cleanup()
