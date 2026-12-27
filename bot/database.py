@@ -34,6 +34,24 @@ async def init_db() -> None:
             active INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )''')
+        await db.execute('''CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )''')
+        await db.execute('''CREATE TABLE IF NOT EXISTS balance_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            admin_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )''')
+        # Backward-compatible migration for existing databases.
+        columns = await (await db.execute("PRAGMA table_info(products)")).fetchall()
+        if not any(row[1] == "category_id" for row in columns):
+            await db.execute("ALTER TABLE products ADD COLUMN category_id INTEGER")
         await db.execute('''CREATE TABLE IF NOT EXISTS reviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             telegram_id INTEGER NOT NULL,
@@ -132,3 +150,61 @@ async def delete_product(product_id: int) -> bool:
         )
         await db.commit()
         return cur.rowcount > 0
+
+
+async def list_categories(active_only: bool = True):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        query = "SELECT * FROM categories WHERE active=1 ORDER BY name" if active_only else "SELECT * FROM categories ORDER BY id DESC"
+        return await (await db.execute(query)).fetchall()
+
+async def add_category(name: str) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("INSERT INTO categories (name) VALUES (?)", (name,))
+        await db.commit()
+        return cur.lastrowid
+
+async def delete_category(category_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("UPDATE categories SET active=0 WHERE id=? AND active=1", (category_id,))
+        await db.execute("UPDATE products SET active=0 WHERE category_id=?", (category_id,))
+        await db.commit()
+        return cur.rowcount > 0
+
+async def add_service(name: str, description: str, price: float, category_id: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO products (name, description, price, category_id) VALUES (?, ?, ?, ?)",
+            (name, description, price, category_id)
+        )
+        await db.commit()
+        return cur.lastrowid
+
+async def find_users(query: str, limit: int = 10):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if query.isdigit():
+            cur = await db.execute(
+                "SELECT telegram_id, username, full_name, balance FROM users WHERE telegram_id=? LIMIT ?",
+                (int(query), limit)
+            )
+        else:
+            cur = await db.execute(
+                "SELECT telegram_id, username, full_name, balance FROM users WHERE username LIKE ? OR full_name LIKE ? ORDER BY created_at DESC LIMIT ?",
+                (f"%{query.lstrip('@')}%", f"%{query}%", limit)
+            )
+        return await cur.fetchall()
+
+async def change_balance(telegram_id: int, amount: float, note: str, admin_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT balance FROM users WHERE telegram_id=?", (telegram_id,))
+        row = await cur.fetchone()
+        if not row or row[0] + amount < 0:
+            return False
+        await db.execute("UPDATE users SET balance=balance+? WHERE telegram_id=?", (amount, telegram_id))
+        await db.execute(
+            "INSERT INTO balance_history (telegram_id, amount, note, admin_id) VALUES (?, ?, ?, ?)",
+            (telegram_id, amount, note, admin_id)
+        )
+        await db.commit()
+        return True
