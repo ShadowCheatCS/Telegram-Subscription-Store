@@ -83,6 +83,15 @@ async def catalog(call: CallbackQuery):
     await call.answer()
 
 
+@router.callback_query(F.data == "profile_back")
+async def profile_back(call: CallbackQuery):
+    if call.message.photo:
+        await call.message.edit_caption("🏠 Главное меню", reply_markup=main_menu(call.from_user.id))
+    else:
+        await call.message.edit_text("🏠 Главное меню", reply_markup=main_menu(call.from_user.id))
+    await call.answer()
+
+
 @router.callback_query(F.data == "profile")
 async def profile(call: CallbackQuery, bot: Bot):
     user = await get_user(call.from_user.id)
@@ -101,11 +110,14 @@ async def profile(call: CallbackQuery, bot: Bot):
         f"🛒 Покупок: {user['purchases_count']}\n"
         f"💰 Баланс: {user['balance']:.2f}"
     )
+    profile_back = InlineKeyboardBuilder()
+    profile_back.button(text="↩️ Назад", callback_data="profile_back")
+    profile_back.adjust(1)
     try:
         photos = await bot.get_user_profile_photos(call.from_user.id, limit=1)
         if photos.total_count:
             photo_id = photos.photos[0][-1].file_id
-            await call.message.answer_photo(photo_id, caption=text, reply_markup=back_menu(), parse_mode="HTML")
+            await call.message.answer_photo(photo_id, caption=text, reply_markup=profile_back.as_markup(), parse_mode="HTML")
         else:
             await call.message.answer(text, reply_markup=back_menu(), parse_mode="HTML")
     except Exception:
