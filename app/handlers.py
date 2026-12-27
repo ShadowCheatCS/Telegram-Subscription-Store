@@ -277,20 +277,73 @@ async def payment_settings(call: CallbackQuery):
     overall = "🟢 Переменные найдены" if api_ready and webhook_ready else "🟠 Требуется настройка"
     from aiogram.utils.keyboard import InlineKeyboardBuilder
     kb = InlineKeyboardBuilder()
+    kb.button(text="🔌 Подключить RollyPay", callback_data="rollypay_connect_info")
+    kb.button(text="🔄 Проверить настройки", callback_data="rollypay_check")
     kb.button(text="↩️ В админ-панель", callback_data="admin")
     kb.adjust(1)
     await call.message.edit_text(
-        "💳 <b>Настройка платежей CrazyStore</b>\n\n"
-        "Цифровые ключи внутри Telegram: <b>Telegram Stars</b> (обязательный способ оплаты).\n"
-        "RollyPay: только для отдельных внешних услуг, если их оплата через внешнюю систему разрешена.\n\n"
-        f"Статус RollyPay: {overall}\n"
-        f"API Key: {api_status}\n"
-        f"Webhook Secret: {webhook_status}\n\n"
-        "Секретные значения нельзя вводить в чат бота или хранить в сообщениях. "
-        "Их должен настраивать совершеннолетний владелец платёжного аккаунта в защищённых переменных окружения хостинга: "
-        "<code>ROLLYPAY_API_KEY</code> и <code>ROLLYPAY_SIGNING_SECRET</code>.\n"
-        "Адрес уведомлений: <code>/webhooks/rollypay</code>. "
-        "Наличие переменных ещё не подтверждает совместимость webhook с настройками провайдера.",
+        "💳 <b>Настройка платежей CrazyStore</b>\\n\\n"
+        "Цифровые ключи внутри Telegram: <b>Telegram Stars</b>.\\n"
+        "RollyPay можно использовать только для отдельных внешних услуг, если такая оплата разрешена.\\n\\n"
+        f"Статус RollyPay: {overall}\\n"
+        f"API Key: {api_status}\\n"
+        f"Webhook Secret: {webhook_status}\\n\\n"
+        "Нажмите «Подключить RollyPay», чтобы увидеть порядок безопасной настройки.",
+        reply_markup=kb.as_markup(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "rollypay_connect_info")
+async def rollypay_connect_info(call: CallbackQuery):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🔄 Проверить настройки", callback_data="rollypay_check")
+    kb.button(text="↩️ Назад", callback_data="payment_settings")
+    kb.adjust(1)
+    await call.message.edit_text(
+        "🔌 <b>Подключение RollyPay</b>\\n\\n"
+        "1. Совершеннолетний владелец платёжного аккаунта получает API Key и секрет подписи webhook в кабинете RollyPay.\\n"
+        "2. В панели хостинга Bothost откройте настройки проекта → переменные окружения (Environment Variables / Secrets).\\n"
+        "3. Добавьте переменные с точными именами:\\n"
+        "<code>ROLLYPAY_API_KEY</code> — API Key\\n"
+        "<code>ROLLYPAY_SIGNING_SECRET</code> — секрет подписи webhook\\n"
+        "4. Укажите в кабинете провайдера HTTPS-адрес webhook вашего бота, заканчивающийся на <code>/webhooks/rollypay</code>, если этот формат поддерживается кабинетом.\\n"
+        "5. Перезапустите бота и нажмите «Проверить настройки».\\n\\n"
+        "⚠️ Не отправляйте ключи боту, в Telegram или в GitHub. Не вставляйте секреты в сообщения и логи. "
+        "Текущий webhook необходимо сверить с официальным форматом подписи и событий RollyPay до включения реальных платежей.",
+        reply_markup=kb.as_markup(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "rollypay_check")
+async def rollypay_check(call: CallbackQuery):
+    if not owner(call.from_user.id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    api_ready = bool(settings.rollypay_api_key.strip())
+    secret_ready = bool(settings.rollypay_signing_secret.strip())
+    if api_ready and secret_ready:
+        status = "🟢 Обе переменные найдены в окружении бота."
+    elif api_ready:
+        status = "🟠 API Key найден, но Webhook Secret отсутствует."
+    elif secret_ready:
+        status = "🟠 Webhook Secret найден, но API Key отсутствует."
+    else:
+        status = "🔴 Переменные RollyPay не найдены."
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    kb = InlineKeyboardBuilder()
+    kb.button(text="↩️ К настройкам платежей", callback_data="payment_settings")
+    kb.adjust(1)
+    await call.message.edit_text(
+        "🔎 <b>Проверка настроек RollyPay</b>\\n\\n"
+        f"{status}\\n\\n"
+        "Эта проверка подтверждает только наличие переменных в окружении. Она не выполняет тестовый запрос к RollyPay "
+        "и не подтверждает, что webhook настроен и принимает подпись провайдера.",
         reply_markup=kb.as_markup(),
     )
     await call.answer()
