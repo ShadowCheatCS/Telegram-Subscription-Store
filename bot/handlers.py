@@ -58,7 +58,7 @@ async def start(message: Message):
 @router.callback_query(F.data == "home")
 async def home(call: CallbackQuery, state: FSMContext):
     await state.clear()
-    await call.message.edit_text("🏠 Главное меню", reply_markup=main_menu(message.from_user.id))
+    await call.message.edit_text("🏠 Главное меню", reply_markup=main_menu(call.from_user.id))
     await call.answer()
 
 
