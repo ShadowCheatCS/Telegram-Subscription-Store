@@ -278,3 +278,38 @@ async def inventory_counts():
             "GROUP BY v.id ORDER BY c.name,s.name,v.duration_days"
         )
         return await cur.fetchall()
+
+
+
+async def user_orders(telegram_id: int):
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT o.id,o.status,o.amount_stars,o.created_at,s.name AS service_name,v.duration_days "
+            "FROM orders o JOIN variants v ON v.id=o.variant_id "
+            "JOIN services s ON s.id=v.service_id WHERE o.telegram_id=? "
+            "ORDER BY o.id DESC LIMIT 20",
+            (telegram_id,),
+        )
+        return await cur.fetchall()
+
+
+async def sales_stats():
+    async with await connect() as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) AS orders_count,"
+            "COALESCE(SUM(CASE WHEN status='fulfilled' THEN amount_stars ELSE 0 END),0) AS revenue_stars,"
+            "SUM(CASE WHEN status='fulfilled' THEN 1 ELSE 0 END) AS fulfilled_count "
+            "FROM orders"
+        )
+        totals = await cur.fetchone()
+        cur = await db.execute("SELECT COUNT(*) AS users_count FROM users")
+        users = await cur.fetchone()
+        cur = await db.execute("SELECT COUNT(*) AS stock_count FROM key_stock WHERE status='available' AND order_id IS NULL")
+        stock = await cur.fetchone()
+        return {
+            "orders": totals["orders_count"],
+            "revenue": totals["revenue_stars"],
+            "fulfilled": totals["fulfilled_count"],
+            "users": users["users_count"],
+            "stock": stock["stock_count"],
+        }
